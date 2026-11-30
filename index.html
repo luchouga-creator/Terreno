@@ -186,6 +186,7 @@ const regsDe=id=>rq(st('registros').index('visitaId').getAll(id));
 const contar=id=>rq(st('registros').index('visitaId').count(id));
 async function borrarVisita(id){const rs=await regsDe(id);for(const x of await getAll('sensores'))if(x.visitaId===id)await del('sensores',x.id);return new Promise((res,rej)=>{const t=db.transaction(['visitas','registros'],'readwrite');t.objectStore('visitas').delete(id);rs.forEach(r=>t.objectStore('registros').delete(r.id));t.oncomplete=()=>res();t.onerror=t.onabort=()=>rej(t.error)})}
 
+const TITULO0=document.title;
 /* ============ estado ============ */
 const S={nivel:0,visita:null,regs:[],ctx:{sector:'',elemento:''},filtro:'todo',pos:null,urls:[],alFoto:null,instalar:null,offline:false};
 const urlDe=b=>{const u=URL.createObjectURL(b);S.urls.push(u);return u};
@@ -309,7 +310,7 @@ $('#cam').addEventListener('change',async e=>{
 
 /* ============ pantalla: inicio ============ */
 async function renderHome(){
-  S.nivel=0;S.visita=null;liberarUrls();
+  document.title=TITULO0;S.nivel=0;S.visita=null;liberarUrls();
   const vs=(await getAll('visitas')).sort((a,b)=>b.fecha-a.fecha);
   const cnt=await Promise.all(vs.map(v=>contar(v.id)));
   let est='';
@@ -405,7 +406,7 @@ function pillPlano(){
   const falta=S.ctx.sector&&!ps.some(x=>x.sector===S.ctx.sector&&x.elemento===S.ctx.elemento);
   return `<button class="pillplano" data-a="plano">🗺️ Plano · ${ps.length} ubicación${ps.length===1?'':'es'} marcada${ps.length===1?'':'s'}<small>${falta?'⚠ El sector/elemento actual aún no está ubicado — toca para marcarlo':'Toca para ver el plano'}</small></button>`}
 function renderVisita(reset){
-  const v=S.visita;const y=reset?0:scrollY;liberarUrls();
+  document.title=TITULO0;const v=S.visita;const y=reset?0:scrollY;liberarUrls();
   const c=S.ctx;const lista=filtrar();
   const g=new Map();
   for(const r of lista){const k=(r.sector||'(sin sector)')+'\u0001'+(r.elemento||'');if(!g.has(k))g.set(k,[]);g.get(k).push(r)}
@@ -812,6 +813,7 @@ function menuVisita(){
     <button data-m="fot">📤 Compartir fotos (con rótulo)</button>
     <button data-m="resp">💾 Respaldo de esta visita</button>
     <button data-m="vf">🎙️ Audio tras cada foto: <b>${aj().vozFoto?'activado':'desactivado'}</b></button>
+    <button data-m="rl">🔄 Actualizar rótulos de las fotos con los nombres actuales</button>
     <button data-m="rot">🏷️ Rótulo sobre la foto: <b>${rot?'activado':'desactivado'}</b></button>
     <button data-m="ed">✏️ Datos de la visita</button>
     <button data-m="del" class="dan">🗑️ Eliminar visita</button>
@@ -824,6 +826,8 @@ function menuVisita(){
     if(k==='resp')respaldo([S.visita.id]);
     if(k==='vf'){const nv=!aj().vozFoto;setAj({vozFoto:nv});toast('Audio tras cada foto '+(nv?'activado':'desactivado'))}
     if(k==='rot'){setAj({rotular:!rot});toast('Rótulo '+(!rot?'activado':'desactivado'))}
+    if(k==='rl'){const n=S.regs.filter(r=>r.blob&&!r.sinRot).length;if(!n){toast('No hay fotos con rótulo');return}
+      if(confirm(`Se volverá a dibujar el rótulo (sector, elemento, visita) en ${n} foto${n===1?'':'s'} con los nombres actuales. ¿Continuar?`)){await relabelVisita(S.visita,await regsDe(S.visita.id));await recargar();renderVisita();toast('Rótulos actualizados')}}
     if(k==='ed')formVisita(S.visita);
     if(k==='del'&&confirm(`¿Eliminar «${S.visita.nombre}» con sus ${S.regs.length} registros? No se puede deshacer.`)){
       await borrarVisita(S.visita.id);history.back();toast('Visita eliminada')}})}
@@ -1192,6 +1196,9 @@ function renderInforme(){
   entrarNivel();liberarUrls();
   const v=S.visita,a=aj();const rs=[...S.regs].sort((x,y)=>x.ts-y.ts);
   const sectores=[...new Set(rs.map(r=>r.sector||'(sin sector)'))];
+  // Chrome usa el título de la página como nombre del PDF
+  const limpia=t=>String(t).replace(/[\\/:*?"<>|]+/g,'-').replace(/\s+/g,' ').trim();
+  document.title=limpia(['Informe',v.nombre,sectores.slice(0,3).join(', ')+(sectores.length>3?` y ${sectores.length-3} más`:''),stamp(v.fecha).slice(0,8)].filter(Boolean).join(' - ')).slice(0,120);
   const hall=rs.filter(r=>r.tipo==='hallazgo');
   const tabla=(c,filas)=>`<table><tr>${c.map(x=>`<th>${x}</th>`).join('')}</tr>${filas.join('')}</table>`;
   let h=`<div class="doc"><h1>Informe de visita a terreno</h1>
