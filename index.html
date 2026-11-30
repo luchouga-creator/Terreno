@@ -434,8 +434,16 @@ function renderVisita(reset){
   scrollTo(0,y)}
 
 /* ---- elegir sector / elemento ---- */
+function preguntarRenombre(tipo,de,a,n){return new Promise(res=>{
+  const m=modal(`<h2>¿Renombrar o crear nuevo?</h2>
+    <p>Cambiaste el ${tipo} <b>«${esc(de)}»</b> por <b>«${esc(a)}»</b>.</p>
+    <p class="mut">«${esc(de)}» tiene ${n} registro${n===1?'':'s'}. Si solo cambias de lugar, elige «Es nuevo»; si corriges el nombre, «Renombrar» lo cambia en todos los registros, pines y fotos.</p>
+    <button class="btn pri blk" id="r2">➕ Es un ${tipo} nuevo (no cambia lo anterior)</button>
+    <button class="btn blk" id="r1" style="margin-top:8px">✏️ Renombrar: corregir el nombre (cambia ${n} registro${n===1?'':'s'})</button>
+    <button class="btn blk" id="r3" style="margin-top:8px">Cancelar</button>`);
+  m.$('#r1').onclick=()=>{m.cerrar();res('ren')};m.$('#r2').onclick=()=>{m.cerrar();res('nuevo')};m.$('#r3').onclick=()=>{m.cerrar();res(null)}})}
 function abrirCtx(cb){
-  const v=S.visita;const cat=v.catalogo;
+  const v=S.visita;const cat=v.catalogo;const ctx0={...S.ctx};
   const m=modal(`<h2>¿Dónde estás?</h2>
     <label>Sector</label><input class="in" id="cs" placeholder="Ej.: Chancado primario" value="${esc(S.ctx.sector)}" autocomplete="off">
     <div class="chips" id="chs"></div>
@@ -468,7 +476,12 @@ function abrirCtx(cb){
   m.$('#c').onclick=()=>m.cerrar();
   m.$('#ok').onclick=async()=>{
     const s=cs.value.trim(),e=ce.value.trim();if(!s){toast('Escribe o elige un sector');return}
+    if(m.ocupado)return;
+    let acc=null,tipo=null;
+    if(ctx0.sector&&s!==ctx0.sector&&!hay(cat,s)&&hay(cat,ctx0.sector)){tipo='sector';const n=S.regs.filter(r=>r.sector===ctx0.sector).length;if(n){acc=await preguntarRenombre('sector',ctx0.sector,s,n);if(!acc)return}}
+    else if(ctx0.sector&&s===ctx0.sector&&ctx0.elemento&&e&&e!==ctx0.elemento&&(cat[s]||[]).includes(ctx0.elemento)&&!(cat[s]||[]).includes(e)){tipo='elemento';const n=S.regs.filter(r=>r.sector===s&&r.elemento===ctx0.elemento).length;if(n){acc=await preguntarRenombre('elemento',ctx0.elemento,e,n);if(!acc)return}}
     if(m.ocupado)return;m.ocupado=true;
+    if(acc==='ren'){toast('Renombrando…');if(tipo==='sector')await renombrar(S.visita,ctx0.sector,ctx0.sector,s,false);else await renombrar(S.visita,s,ctx0.elemento,e,true)}
     S.ctx={sector:s,elemento:e};S.visita.ctx=S.ctx;anotarCat(s,e);await put('visitas',S.visita);
     m.cerrar();renderVisita();if(cb)cb()};
 }
