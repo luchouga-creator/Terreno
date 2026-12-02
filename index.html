@@ -187,6 +187,9 @@ const contar=id=>rq(st('registros').index('visitaId').count(id));
 async function borrarVisita(id){const rs=await regsDe(id);for(const x of await getAll('sensores'))if(x.visitaId===id)await del('sensores',x.id);return new Promise((res,rej)=>{const t=db.transaction(['visitas','registros'],'readwrite');t.objectStore('visitas').delete(id);rs.forEach(r=>t.objectStore('registros').delete(r.id));t.oncomplete=()=>res();t.onerror=t.onabort=()=>rej(t.error)})}
 
 const TITULO0=document.title;
+const NOMBRE_AUTO=/^Visita \d{1,2}\/\d{1,2}\/\d{2,4}$/;
+// si la visita conserva el nombre automático ("Visita 01/12/2026") se muestran los sectores visitados; si tiene nombre propio, ese
+const tituloVis=v=>{if(!NOMBRE_AUTO.test((v.nombre||'').trim()))return v.nombre;const sc=Object.keys(v.catalogo||{});return sc.length?sc.slice(0,3).join(' · ')+(sc.length>3?` +${sc.length-3}`:''):v.nombre};
 /* ============ estado ============ */
 const S={nivel:0,visita:null,regs:[],ctx:{sector:'',elemento:''},filtro:'todo',pos:null,urls:[],alFoto:null,instalar:null,offline:false};
 const urlDe=b=>{const u=URL.createObjectURL(b);S.urls.push(u);return u};
@@ -194,20 +197,34 @@ const liberarUrls=()=>{S.urls.forEach(u=>URL.revokeObjectURL(u));S.urls=[]};
 const app=()=>$('#app');
 
 /* ============ modales + botón Atrás de Android ============ */
+// Cada modal tiene su propia entrada en el historial: Atrás cierra el modal de más arriba y, sin modales, sube un nivel.
+// Las operaciones sobre el historial van en una cola (de a una) para que no se pisen entre sí.
 const modales=[];
+const hq=[];let hbusy=false,hign=false,htm=null;
+function hrun(){
+  while(!hbusy&&hq.length){
+    const op=hq.shift();
+    if(op.t==='push'){history.pushState(op.s,'');continue}
+    hbusy=true;hign=op.t==='backI';history.back();
+    clearTimeout(htm);htm=setTimeout(()=>{hbusy=false;hign=false;hrun()},900);return}}
+const hpush=st=>{hq.push({t:'push',s:st});hrun()};
+const hback=ign=>{hq.push({t:ign?'backI':'backR'});hrun()};
 function modal(html,{fuera=false,full=false}={}){
   const m=document.createElement('div');m.className='mb';
   m.innerHTML=`<div class="sheet${full?' full':''}">${html}</div>`;
   if(fuera)m.addEventListener('click',e=>{if(e.target===m)m.cerrar()});
-  m.cerrar=()=>{const i=modales.indexOf(m);if(i>=0)modales.splice(i,1);m.remove()};
+  m.cerrar=()=>{const i=modales.indexOf(m);if(i>=0)modales.splice(i,1);m.remove();if(m._h){m._h=false;hback(true)}};
   m.$=s=>m.querySelector(s);
-  modales.push(m);document.body.appendChild(m);return m}
-function entrarNivel(){S.nivel++;history.pushState({n:S.nivel},'')}
+  modales.push(m);m._h=true;hpush({m:1});document.body.appendChild(m);return m}
+function entrarNivel(){S.nivel++;hpush({n:S.nivel})}
 addEventListener('popstate',()=>{
-  if(modales.length){modales.pop().remove();history.pushState({n:S.nivel},'');return}
+  let ig=false;
+  if(hbusy){clearTimeout(htm);ig=hign;hbusy=false;hign=false}
+  if(ig){hrun();return}
+  if(modales.length){const mm=modales.pop();mm._h=false;mm.remove();hrun();return}
   if(S.nivel===2){S.nivel=1;renderVisita()}
   else if(S.nivel===1){S.nivel=0;renderHome()}
-});
+  hrun()});
 
 /* ============ ubicación GPS (opcional; bajo tierra no hay) ============ */
 function actualizarPos(){
@@ -321,7 +338,7 @@ async function renderHome(){
     <button class="btn pri blk" data-a="nuevaVisita" style="margin-bottom:12px;font-size:18px;min-height:56px">+ Nueva visita</button>
     ${vs.length?vs.map((v,i)=>`
       <div class="card" data-a="abrir" data-id="${esc(v.id)}" style="cursor:pointer">
-        <div style="font-weight:700;font-size:17px;overflow-wrap:anywhere">${esc(v.nombre)}</div>
+        <div style="font-weight:700;font-size:17px;overflow-wrap:anywhere">${esc(tituloVis(v))}</div>
         <div class="mut">${esc(v.proyecto||'Sin proyecto')} · ${fmtF(v.fecha)}</div>
         <div class="mut">${cnt[i]} registro${cnt[i]===1?'':'s'} · ${Object.keys(v.catalogo||{}).length} sector${Object.keys(v.catalogo||{}).length===1?'':'es'}</div>
       </div>`).join(''):`<div class="vacio">Aún no tienes visitas.<br>Crea una y elige el sector antes de sacar fotos:<br>cada foto, medida y nota queda ligada a ese sector y elemento.</div>`}
@@ -413,7 +430,7 @@ function renderVisita(reset){
   const grupos=[...g.entries()].map(([k,rs])=>({k,rs:rs.sort((a,b)=>b.ts-a.ts)})).sort((a,b)=>b.rs[0].ts-a.rs[0].ts);
   const nS=S.regs.filter(r=>r.sector===c.sector).length,nE=S.regs.filter(r=>r.sector===c.sector&&r.elemento===c.elemento).length;
   app().innerHTML=`
-  <div class="bar"><button class="ib" data-a="volver" aria-label="Volver">←</button><h1>${esc(v.nombre)}</h1><button class="ib" data-a="menuVisita" aria-label="Menú">⋮</button></div>
+  <div class="bar"><button class="ib" data-a="volver" aria-label="Volver">←</button><h1>${esc(tituloVis(v))}</h1><button class="ib" data-a="menuVisita" aria-label="Menú">⋮</button></div>
   <div class="wrap dockpad">
     <div class="ctx${c.sector?'':' falta'}" data-a="ctx"><span class="cambia">cambiar ›</span>
       <small>SECTOR</small><b>${esc(c.sector||'Toca para elegir')}</b>
@@ -497,7 +514,9 @@ function formRegistro(r,nuevo){
   let pend=null,sev=r.severidad||'Media';const sec0=r.sector,ele0=r.elemento;
   const titulo={foto:'Foto',medida:'Medida',nota:'Nota',hallazgo:'Hallazgo',voz:'Nota de voz'}[t];
   let h=`<h2>${ICO[t]} ${nuevo?'Nueva ':''}${titulo.toLowerCase()}</h2>`;
-  if(r.blob)h+=`<img class="big" src="${urlDe(r.blob)}" alt="" style="cursor:zoom-in"><div class="mut" style="text-align:center;margin-bottom:6px">🔍 Toca la foto para ampliarla</div>`;
+  const orden=(!nuevo&&r.blob)?[...document.querySelectorAll('#app .reg[data-id]')].map(e=>S.regs.find(z=>z.id===e.dataset.id)).filter(z=>z&&z.blob):[];
+  const pos=orden.findIndex(z=>z.id===r.id);
+  if(r.blob)h+=`<div id="fotoNav" style="touch-action:pan-y"><img class="big" src="${urlDe(r.blob)}" alt="" style="cursor:zoom-in"></div><div class="mut" style="text-align:center;margin-bottom:6px;display:flex;align-items:center;justify-content:center;gap:12px">${pos>=0&&orden.length>1?`<button type="button" class="chip" id="fprv" aria-label="Foto anterior"${pos===0?' disabled':''}>‹</button><span>${pos+1} / ${orden.length} · desliza ↔ o toca para ampliar</span><button type="button" class="chip" id="fnxt" aria-label="Foto siguiente"${pos===orden.length-1?' disabled':''}>›</button>`:'🔍 Toca la foto para ampliarla'}</div>`;
   if(r.audio)h+=`<audio controls src="${urlDe(r.audio)}" style="width:100%;margin:4px 0 8px"></audio><div class="mut">Duración ${fmtDur(r.dur)} · ${fmtH(r.ts)}</div>`;
   if(r.blob&&t!=='voz')h+=`<div class="row" style="margin-top:6px"><button class="btn" id="av">🎙️ ${r.audio?'Regrabar audio':'Grabar audio de esta foto'}</button>${r.audio?'<button class="btn dan" id="qv">Quitar audio</button>':''}</div>`;
   if(r.lat!=null)h+=`<div class="card" style="margin:8px 0;padding:10px"><div class="mut">📍 Ubicación GPS</div>
@@ -530,7 +549,19 @@ function formRegistro(r,nuevo){
     try{await navigator.clipboard.writeText(tx)}
     catch(e){const a=document.createElement('textarea');a.value=tx;a.style.cssText='position:fixed;opacity:0';document.body.appendChild(a);a.select();try{document.execCommand('copy')}catch(_){}a.remove()}
     toast('📋 Coordenadas copiadas')};
-  const bigImg=m.$('img.big');if(bigImg)bigImg.onclick=()=>verFoto(r.blob,r.texto||titulo);
+  let swiped=false;
+  const bigImg=m.$('img.big');if(bigImg)bigImg.onclick=()=>{if(swiped){swiped=false;return}verFoto(r.blob,r.texto||titulo)};
+  const irFoto=async d=>{
+    const nx=orden[pos+d];if(!nx||ocupado)return;
+    if(!await guardar())return;
+    m.cerrar();renderVisita();abrirReg(nx.id)};
+  const fp=m.$('#fprv'),fn=m.$('#fnxt');if(fp)fp.onclick=()=>irFoto(-1);if(fn)fn.onclick=()=>irFoto(1);
+  const nav=m.$('#fotoNav');
+  if(nav&&orden.length>1){let x0=null,y0=null;
+    nav.addEventListener('pointerdown',e=>{x0=e.clientX;y0=e.clientY;swiped=false});
+    nav.addEventListener('pointerup',e=>{if(x0==null)return;const dx=e.clientX-x0,dy=e.clientY-y0;x0=null;
+      if(Math.abs(dx)>60&&Math.abs(dx)>1.6*Math.abs(dy)){swiped=true;setTimeout(()=>{swiped=false},400);irFoto(dx<0?1:-1)}});
+    nav.addEventListener('pointercancel',()=>{x0=null})}
 
   if(t==='hallazgo'){
     m.$('#sevs').addEventListener('click',e=>{const b=e.target.closest('[data-sv]');if(!b)return;sev=b.dataset.sv;m.querySelectorAll('[data-sv]').forEach(x=>x.classList.toggle('on',x===b))});
@@ -691,9 +722,9 @@ async function anotar(r){
       if(o.s){const e=etiqueta(o);x.save();x.translate(e.px,e.py);x.rotate(e.ang);x.textAlign='center';x.textBaseline='middle';
         x.font=`bold ${o.fs}px sans-serif`;x.lineWidth=o.fs/6;x.strokeStyle='#000';x.strokeText(o.s,0,0);x.fillStyle=o.c;x.fillText(o.s,0,0);x.restore()}}
     else if(o.t==='circ'){x.beginPath();x.ellipse((o.a[0]+o.b[0])/2,(o.a[1]+o.b[1])/2,Math.abs(o.b[0]-o.a[0])/2||1,Math.abs(o.b[1]-o.a[1])/2||1,0,0,Math.PI*2);x.stroke()}
-    else if(o.t==='texto'){x.font=`bold ${o.fs}px sans-serif`;x.textBaseline='top';x.textAlign='left';x.lineWidth=o.fs/6;x.strokeStyle='#000';x.strokeText(o.s,o.p[0],o.p[1]);x.fillText(o.s,o.p[0],o.p[1])}};
+    else if(o.t==='texto'){x.font=`bold ${o.fs}px sans-serif`;x.textBaseline='top';x.textAlign='left';x.lineWidth=o.fs/6;x.strokeStyle='#000';String(o.s).split(/\r?\n/).forEach((ln,i)=>{const yy=o.p[1]+i*o.fs*1.2;x.strokeText(ln,o.p[0],yy);x.fillText(ln,o.p[0],yy)})}};
   const caja=o=>{
-    if(o.t==='texto'){x.font=`bold ${o.fs}px sans-serif`;return [o.p[0],o.p[1],o.p[0]+x.measureText(o.s).width,o.p[1]+o.fs]}
+    if(o.t==='texto'){x.font=`bold ${o.fs}px sans-serif`;const L=String(o.s).split(/\r?\n/);return [o.p[0],o.p[1],o.p[0]+Math.max(...L.map(l=>x.measureText(l).width)),o.p[1]+(L.length-1)*o.fs*1.2+o.fs]}
     if(o.t==='cota'){const e=etiqueta(o),hw=Math.max(e.w/2,o.fs),xs=[o.a[0],o.b[0],e.px-hw,e.px+hw],ys=[o.a[1],o.b[1],e.py-o.fs,e.py+o.fs];return [Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)]}
     if(o.t==='circ'||o.t==='flecha')return [Math.min(o.a[0],o.b[0]),Math.min(o.a[1],o.b[1]),Math.max(o.a[0],o.b[0]),Math.max(o.a[1],o.b[1])];
     const xs=o.pts.map(q=>q[0]),ys=o.pts.map(q=>q[1]);return [Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)]};
@@ -722,12 +753,12 @@ async function anotar(r){
     const titulo=nuevo?'Texto sobre la foto':cota?(o.s?'Editar medida':'Escribe la medida'):'Editar texto';
     const ult=aj().cotaU||'';
     const t=modal(`<h2>${titulo}</h2>
-      <div style="display:flex;gap:8px"><input class="in" id="tx" value="${esc(o?o.s:'')}" placeholder="${cota?'Ej.: 1,20':'Ej.: fisura'}" autocomplete="off"${cota?' inputmode="decimal"':''}>${cota?'<button class="btn" id="kb" style="flex:none;min-width:64px">ABC</button>':''}</div>
+      <div style="display:flex;gap:8px">${cota?`<input class="in" id="tx" value="${esc(o?o.s:'')}" placeholder="Ej.: 1,20" autocomplete="off" inputmode="decimal"><button class="btn" id="kb" style="flex:none;min-width:64px">ABC</button>`:`<textarea class="in" id="tx" rows="4" placeholder="Ej.: fisura&#10;(Enter = nueva línea)" autocomplete="off" style="min-height:104px;resize:vertical;line-height:1.35">${esc(o?o.s:'')}</textarea>`}</div>
       ${cota?`<div class="chips" id="un2">${['mm','cm','m','in'].map(q=>`<button type="button" class="chip${q===ult?' on':''}" data-u="${q}">${q}</button>`).join('')}</div>`:''}
       ${nuevo?'':'<div class="row" style="margin-top:10px"><button class="btn" id="mn">A− más chico</button><button class="btn" id="mp">A+ más grande</button></div>'}
       <div class="row">${nuevo?'':'<button class="btn dan" id="el">Eliminar</button>'}<button class="btn" id="c">Cancelar</button><button class="btn pri" id="ok">${nuevo?'Poner':'Guardar'}</button></div>`);
     const tx=t.$('#tx');tx.focus();tx.select();
-    tx.addEventListener('keydown',e=>{if(e.key==='Enter')t.$('#ok').click()});
+    if(cota)tx.addEventListener('keydown',e=>{if(e.key==='Enter')t.$('#ok').click()});
     t.$('#c').onclick=()=>t.cerrar();
     if(cota){
       t.$('#un2').addEventListener('click',e=>{const b=e.target.closest('[data-u]');if(!b)return;
@@ -738,7 +769,7 @@ async function anotar(r){
       t.$('#mn').onclick=()=>{o.fs=Math.max(Math.round(W/80),Math.round(o.fs/1.2));pintar()};
       t.$('#mp').onclick=()=>{o.fs=Math.min(Math.round(W/5),Math.round(o.fs*1.2));pintar()};
       t.$('#el').onclick=()=>{ops.splice(ops.indexOf(o),1);sel=null;t.cerrar();pintar()}}
-    t.$('#ok').onclick=()=>{const v=tx.value.trim();if(!v&&!cota){toast('Escribe un texto');return}
+    t.$('#ok').onclick=()=>{const v=tx.value.replace(/\r/g,'').trim();if(!v&&!cota){toast('Escribe un texto');return}
       t.cerrar();
       if(nuevo){const n={t:'texto',c:color,p,s:v,fs:Math.round(W/26)};ops.push(n);sel=n;tool='mover';
         m.querySelectorAll('[data-t]').forEach(z=>z.classList.toggle('on',z.dataset.t==='mover'));toast('Arrastra para mover · toca para editar')}
@@ -843,7 +874,7 @@ function menuVisita(){
       if(confirm(`Se volverá a dibujar el rótulo (sector, elemento, visita) en ${n} foto${n===1?'':'s'} con los nombres actuales. ¿Continuar?`)){await relabelVisita(S.visita,await regsDe(S.visita.id));await recargar();renderVisita();toast('Rótulos actualizados')}}
     if(k==='ed')formVisita(S.visita);
     if(k==='del'&&confirm(`¿Eliminar «${S.visita.nombre}» con sus ${S.regs.length} registros? No se puede deshacer.`)){
-      await borrarVisita(S.visita.id);history.back();toast('Visita eliminada')}})}
+      await borrarVisita(S.visita.id);hback(false);toast('Visita eliminada')}})}
 
 function descargar(b,n){const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=n;document.body.appendChild(a);a.click();setTimeout(()=>{a.remove();URL.revokeObjectURL(a.href)},5000)}
 const slug=s=>String(s||'').normalize('NFC').replace(/[^\p{L}\p{N}]+/gu,'_').replace(/^_|_$/g,'');
@@ -854,11 +885,11 @@ function exportarCSV(){
   [...S.regs].sort((a,b)=>a.ts-b.ts).forEach(r=>{
     const d=delta(r);
     f.push([S.visita.nombre,r.sector,r.elemento,r.tipo,r.tipo==='medida'?r.etiqueta+(r.texto?' ('+r.texto+')':''):(r.texto||(r.tipo==='voz'?'Nota de voz ('+fmtDur(r.dur)+', audio en la app)':r.tipo==='foto'?'Foto':'')),r.valor||'',r.nominal||'',d?fmtN(d.d):'',r.unidad||'',r.severidad||'',fmtF(r.ts),fmtH(r.ts),co(r.lat),co(r.lng),r.acc!=null?Math.round(r.acc):'',cotasDe(r).join(' | ')]);});
-  descargar(new Blob(['﻿'+f.map(r=>r.map(c).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'}),`${slug(S.visita.nombre)}.csv`)}
+  descargar(new Blob(['﻿'+f.map(r=>r.map(c).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'}),`${slug(tituloVis(S.visita))}.csv`)}
 async function compartirFotos(){
   const fs=[...S.regs].filter(r=>r.blob).sort((a,b)=>a.ts-b.ts);if(!fs.length){toast('No hay fotos');return}
   const files=fs.map(r=>new File([r.blob],`${slug(r.sector)}_${slug(r.elemento)||'-'}_${stamp(r.ts)}.jpg`,{type:'image/jpeg'}));
-  if(navigator.canShare&&navigator.canShare({files})){try{await navigator.share({files,title:S.visita.nombre})}catch(e){}}
+  if(navigator.canShare&&navigator.canShare({files})){try{await navigator.share({files,title:tituloVis(S.visita)})}catch(e){}}
   else{files.forEach((f,i)=>setTimeout(()=>descargar(f,f.name),i*500));toast('Descargando fotos…')}}
 
 /* ---- respaldo ---- */
@@ -1211,7 +1242,7 @@ function renderInforme(){
   const sectores=[...new Set(rs.map(r=>r.sector||'(sin sector)'))];
   // Chrome usa el título de la página como nombre del PDF
   const limpia=t=>String(t).replace(/[\\/:*?"<>|]+/g,'-').replace(/\s+/g,' ').trim();
-  document.title=limpia(['Informe',v.nombre,sectores.slice(0,3).join(', ')+(sectores.length>3?` y ${sectores.length-3} más`:''),stamp(v.fecha).slice(0,8)].filter(Boolean).join(' - ')).slice(0,120);
+  document.title=limpia(['Informe',NOMBRE_AUTO.test((v.nombre||'').trim())?'':v.nombre,sectores.slice(0,3).join(', ')+(sectores.length>3?` y ${sectores.length-3} más`:''),stamp(v.fecha).slice(0,8)].filter(Boolean).join(' - ')).slice(0,120);
   const hall=rs.filter(r=>r.tipo==='hallazgo');
   const tabla=(c,filas)=>`<table><tr>${c.map(x=>`<th>${x}</th>`).join('')}</tr>${filas.join('')}</table>`;
   let h=`<div class="doc"><h1>Informe de visita a terreno</h1>
@@ -1248,7 +1279,7 @@ function renderInforme(){
 const ACC={
   menuHome,nuevaVisita:()=>formVisita(),
   abrir:t=>abrirVisita(t.dataset.id),
-  volver:()=>history.back(),
+  volver:()=>hback(false),
   ctx:()=>abrirCtx(),foto:pedirFoto,medida:nuevaMedida,nota:nuevaNota,voz:()=>grabarVoz(),vozreg:t=>{const r=S.regs.find(x=>x.id===t.dataset.id);if(r)grabarVoz({reg:r})},hallazgo:nuevoHallazgo,
   filtro:t=>{S.filtro=t.dataset.f;renderVisita()},
   reg:t=>abrirReg(t.dataset.id),menuVisita,
