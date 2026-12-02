@@ -67,6 +67,7 @@ textarea.in{min-height:120px;resize:vertical}
 .rec .t{font-size:44px;font-weight:800;font-variant-numeric:tabular-nums}
 .rec .p{display:inline-block;width:14px;height:14px;border-radius:50%;background:#e53935;margin-right:8px;animation:pp 1s infinite}
 @keyframes pp{50%{opacity:.25}}
+.dock button:disabled{opacity:.45}
 .dock button.main{background:var(--ac);color:var(--acink)}
 .dock button:active{filter:brightness(.9)}
 /* modal */
@@ -110,6 +111,7 @@ summary{cursor:pointer;font-size:14px}
 .estado{background:#0d47a1;color:#fff;font-size:14px;padding:8px 12px}
 .pillplano{display:block;width:100%;text-align:left;border:0;background:#fff;border-radius:var(--r);padding:10px 14px;margin-bottom:10px;font-size:15px;font-weight:600;box-shadow:0 1px 2px #0001}
 .pillplano small{display:block;font-weight:500;color:var(--mut);font-size:13px}
+.card[data-a]{-webkit-user-select:none;user-select:none}
 .doc img.plano{max-width:100%;border:1px solid #ccc}
 /* toast */
 #toast{position:fixed;left:50%;bottom:104px;transform:translate(-50%,20px);background:#111827;color:#fff;padding:10px 16px;border-radius:99px;font-size:15px;opacity:0;pointer-events:none;transition:.2s;z-index:80;max-width:90vw;text-align:center}
@@ -189,6 +191,12 @@ async function borrarVisita(id){const rs=await regsDe(id);for(const x of await g
 const TITULO0=document.title;
 const NOMBRE_AUTO=/^Visita \d{1,2}\/\d{1,2}\/\d{2,4}$/;
 // si la visita conserva el nombre automático ("Visita 01/12/2026") se muestran los sectores visitados; si tiene nombre propio, ese
+const limpiaNom=t=>String(t).replace(/[\\/:*?"<>|]+/g,'-').replace(/\s+/g,' ').trim();
+/* pares sector/elemento realmente usados en los registros, en orden de aparición */
+const paresDe=rs=>{const m=new Map();[...rs].sort((x,y)=>x.ts-y.ts).forEach(r=>{const k=(r.sector||'(sin sector)')+'\u0001'+(r.elemento||'');if(!m.has(k))m.set(k,[r.sector||'(sin sector)',r.elemento||''])});return [...m.values()]};
+const parTxt=p=>p[1]?`${p[0]} › ${p[1]}`:p[0];
+const listaPares=(ps,max)=>ps.slice(0,max).map(parTxt).join(' · ')+(ps.length>max?` +${ps.length-max}`:'');
+const nombrePDF=(v,rs)=>{const ps=paresDe(rs);return limpiaNom([NOMBRE_AUTO.test((v.nombre||'').trim())?'':v.nombre,ps.slice(0,2).map(p=>p[1]?p[0]+' '+p[1]:p[0]).join(', ')+(ps.length>2?` y ${ps.length-2} más`:''),stamp(v.fecha).slice(0,8)].filter(Boolean).join(' - ')).slice(0,120)};
 const tituloVis=v=>{if(!NOMBRE_AUTO.test((v.nombre||'').trim()))return v.nombre;const sc=Object.keys(v.catalogo||{});return sc.length?sc.slice(0,3).join(' · ')+(sc.length>3?` +${sc.length-3}`:''):v.nombre};
 /* ============ estado ============ */
 const S={nivel:0,visita:null,regs:[],ctx:{sector:'',elemento:''},filtro:'todo',pos:null,urls:[],alFoto:null,instalar:null,offline:false};
@@ -222,6 +230,7 @@ addEventListener('popstate',()=>{
   if(hbusy){clearTimeout(htm);ig=hign;hbusy=false;hign=false}
   if(ig){hrun();return}
   if(modales.length){const mm=modales.pop();mm._h=false;mm.remove();hrun();return}
+  if(S.sel){S.sel=null;renderHome();hrun();return}
   if(S.nivel===2){S.nivel=1;renderVisita()}
   else if(S.nivel===1){S.nivel=0;renderHome()}
   hrun()});
@@ -329,25 +338,34 @@ $('#cam').addEventListener('change',async e=>{
 async function renderHome(){
   document.title=TITULO0;S.nivel=0;S.visita=null;liberarUrls();
   const vs=(await getAll('visitas')).sort((a,b)=>b.fecha-a.fecha);
-  const cnt=await Promise.all(vs.map(v=>contar(v.id)));
+  S.hayVisitas=vs.length>0;const rgs=await Promise.all(vs.map(v=>regsDe(v.id)));const cnt=rgs.map(r=>r.length);
   let est='';
   try{if(navigator.storage?.estimate){const e=await navigator.storage.estimate();est=`Guardado en este teléfono: ${fmtN(e.usage/1048576,1)} MB`}}catch(e){}
+  const sel=S.sel;
   app().innerHTML=`
-  <div class="bar"><h1>Terreno</h1>${S.offline?'<span class="badge ok">sin señal OK</span>':''}<button class="ib" data-a="menuHome" aria-label="Menú">⋮</button></div>
-  <div class="wrap">
-    <button class="btn pri blk" data-a="nuevaVisita" style="margin-bottom:12px;font-size:18px;min-height:56px">+ Nueva visita</button>
+  ${sel?`<div class="bar"><button class="ib" data-a="selSalir" aria-label="Salir de la selección">✕</button><h1>${sel.size} seleccionada${sel.size===1?'':'s'}</h1><button class="btn" data-a="selTodas" style="min-height:38px;padding:6px 12px">${sel.size===vs.length?'Ninguna':'Todas'}</button></div>`
+  :`<div class="bar"><h1>Terreno</h1>${S.offline?'<span class="badge ok">sin señal OK</span>':''}<button class="ib" data-a="menuHome" aria-label="Menú">⋮</button></div>`}
+  <div class="wrap${sel?' dockpad':''}">
+    ${sel?'':'<button class="btn pri blk" data-a="nuevaVisita" style="margin-bottom:12px;font-size:18px;min-height:56px">+ Nueva visita</button>'}
     ${vs.length?vs.map((v,i)=>`
-      <div class="card" data-a="abrir" data-id="${esc(v.id)}" style="cursor:pointer">
+      <div class="card" data-a="${sel?'selTog':'abrir'}" data-id="${esc(v.id)}" style="cursor:pointer;${sel&&sel.has(v.id)?'outline:3px solid var(--ac);':''}">
+        <div style="display:flex;gap:10px;align-items:flex-start">
+        ${sel?`<span style="font-size:24px;line-height:1.2">${sel.has(v.id)?'☑️':'⬜'}</span>`:''}
+        <div style="flex:1;min-width:0">
         <div style="font-weight:700;font-size:17px;overflow-wrap:anywhere">${esc(tituloVis(v))}</div>
         <div class="mut">${esc(v.proyecto||'Sin proyecto')} · ${fmtF(v.fecha)}</div>
-        <div class="mut">${cnt[i]} registro${cnt[i]===1?'':'s'} · ${Object.keys(v.catalogo||{}).length} sector${Object.keys(v.catalogo||{}).length===1?'':'es'}</div>
+        ${rgs[i].length?`<div style="font-size:15px;margin:2px 0;overflow-wrap:anywhere">${esc(listaPares(paresDe(rgs[i]),2))}</div>`:''}
+        <div class="mut">${cnt[i]} registro${cnt[i]===1?'':'s'}${rgs[i].length?` · ${new Set(rgs[i].map(r=>r.sector||'')).size} sector${new Set(rgs[i].map(r=>r.sector||'')).size===1?'':'es'} · ${paresDe(rgs[i]).length} elemento${paresDe(rgs[i]).length===1?'':'s'}`:''}</div>
+        </div></div>
       </div>`).join(''):`<div class="vacio">Aún no tienes visitas.<br>Crea una y elige el sector antes de sacar fotos:<br>cada foto, medida y nota queda ligada a ese sector y elemento.</div>`}
-    <div class="mut" style="text-align:center;margin-top:18px">${esc(est)}<br>Los datos viven solo en este teléfono. Haz respaldos de vez en cuando (menú ⋮).</div>
-  </div>`;
+    ${sel?'':`<div class="mut" style="text-align:center;margin-top:18px">${esc(est)}<br>Los datos viven solo en este teléfono. Haz respaldos de vez en cuando (menú ⋮).</div>`}
+  </div>
+  ${sel?`<div class="dock" style="grid-template-columns:1fr"><button class="main" data-a="selPDF" ${sel.size?'':'disabled'} style="flex-direction:row;justify-content:center;gap:10px;font-size:16px;min-height:56px">📄 Generar PDF${sel.size?' de '+sel.size+' visita'+(sel.size===1?'':'s'):''}</button></div>`:''}`;
 }
 function menuHome(){
   const m=modal(`<div class="menu">
     ${S.instalar?'<button data-m="inst">📲 Instalar app en el teléfono</button>':''}
+    ${S.hayVisitas?'<button data-m="sel">☑️ Seleccionar visitas (varios PDF)</button>':''}
     <button data-m="resp">💾 Respaldo de todas las visitas</button>
     <button data-m="pln">🗺️ Planos (biblioteca)</button>
     <button data-m="imp">📂 Importar respaldo</button>
@@ -355,6 +373,7 @@ function menuHome(){
     <button data-m="x">Cerrar</button></div>`,{fuera:true});
   m.addEventListener('click',async e=>{const k=e.target.dataset?.m;if(!k)return;m.cerrar();
     if(k==='inst'){S.instalar.prompt();S.instalar=null}
+    if(k==='sel')selIniciar();
     if(k==='resp')respaldo();
     if(k==='imp')$('#imp').click();
     if(k==='pln')bibliotecaPlanos();
@@ -1236,13 +1255,8 @@ async function bloquePlanos(v){
   return out}
 
 /* ============ informe ============ */
-function renderInforme(){
-  entrarNivel();liberarUrls();
-  const v=S.visita,a=aj();const rs=[...S.regs].sort((x,y)=>x.ts-y.ts);
-  const sectores=[...new Set(rs.map(r=>r.sector||'(sin sector)'))];
-  // Chrome usa el título de la página como nombre del PDF
-  const limpia=t=>String(t).replace(/[\\/:*?"<>|]+/g,'-').replace(/\s+/g,' ').trim();
-  document.title=limpia(['Informe',NOMBRE_AUTO.test((v.nombre||'').trim())?'':v.nombre,sectores.slice(0,3).join(', ')+(sectores.length>3?` y ${sectores.length-3} más`:''),stamp(v.fecha).slice(0,8)].filter(Boolean).join(' - ')).slice(0,120);
+function cuerpoInforme(v,rs){
+  const a=aj();const sectores=[...new Set(rs.map(r=>r.sector||'(sin sector)'))];
   const hall=rs.filter(r=>r.tipo==='hallazgo');
   const tabla=(c,filas)=>`<table><tr>${c.map(x=>`<th>${x}</th>`).join('')}</tr>${filas.join('')}</table>`;
   let h=`<div class="doc"><h1>Informe de visita a terreno</h1>
@@ -1271,9 +1285,129 @@ function renderInforme(){
     }}
   if(!rs.length)h+=`<p class="mut">Esta visita aún no tiene registros.</p>`;
   h+='</div>';
-  app().innerHTML=`<div class="bar no-print"><button class="ib" data-a="volver" aria-label="Volver">←</button><h1>Informe</h1><button class="btn pri" data-a="imprimir" style="min-height:40px;padding:8px 14px">Guardar PDF</button></div><div class="wrap">${h}</div>`;
+  return h}
+
+function renderInforme(){
+  entrarNivel();liberarUrls();
+  const v=S.visita,a=aj();const rs=[...S.regs].sort((x,y)=>x.ts-y.ts);
+  const sectores=[...new Set(rs.map(r=>r.sector||'(sin sector)'))];
+  // Chrome usa el título de la página como nombre del PDF
+  document.title=nombrePDF(v,rs);
+  const h=cuerpoInforme(v,rs);
+  app().innerHTML=`<div class="bar no-print"><button class="ib" data-a="volver" aria-label="Volver">←</button><h1>Informe</h1><button class="btn pri" data-a="pdfDirecto" style="min-height:40px;padding:8px 14px">Guardar PDF</button><button class="btn" data-a="imprimir" style="min-height:40px;padding:8px 12px">Imprimir</button></div><div class="wrap">${h}</div>`;
   scrollTo(0,0);
   if((v.pines||[]).length)bloquePlanos(v).then(x=>{const d=$('#plinf');if(d)d.innerHTML=x}).catch(e=>console.error(e))}
+
+function selIniciar(id){if(S.nivel!==0||S.sel)return;S.sel=new Set(id?[id]:[]);hpush({s:1});renderHome()}
+{let lp=null,lpOk=false,x0=0,y0=0;
+ document.addEventListener('pointerdown',e=>{lpOk=false;const c=e.target.closest('.card[data-a=abrir]');if(!c)return;x0=e.clientX;y0=e.clientY;clearTimeout(lp);lp=setTimeout(()=>{lpOk=true;try{navigator.vibrate&&navigator.vibrate(30)}catch(er){}selIniciar(c.dataset.id)},550)});
+ document.addEventListener('pointermove',e=>{if(lp&&Math.hypot(e.clientX-x0,e.clientY-y0)>10){clearTimeout(lp);lp=null}});
+ ['pointerup','pointercancel'].forEach(t=>document.addEventListener(t,()=>{clearTimeout(lp);lp=null}));
+ document.addEventListener('click',e=>{if(lpOk){lpOk=false;e.stopPropagation();e.preventDefault()}},true);
+ document.addEventListener('contextmenu',e=>{if(e.target.closest('.card[data-a]'))e.preventDefault()})}
+
+/* ============ PDF directo (sin diálogo de imprimir) ============ */
+// Se arma el informe en una página oculta, se corta en hojas A4 entre bloques y cada hoja se guarda como imagen dentro de un PDF.
+const PDF={W:794,H:1123,E:2,MY:34};
+async function aDataUrl(src,maxW){
+  const b=await (await fetch(src)).blob();const img=await cargarImg(b);const k=Math.min(1,maxW/img.width);
+  const c=document.createElement('canvas');c.width=Math.max(1,Math.round(img.width*k));c.height=Math.max(1,Math.round(img.height*k));
+  const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(img,0,0,c.width,c.height);
+  return c.toDataURL('image/jpeg',.82)}
+async function paginasPDF(html,titulo){
+  const {W,H,E,MY}=PDF,CH=H-2*MY,fuente='16px/1.4 system-ui,-apple-system,Roboto,"Segoe UI",sans-serif';
+  const host=document.createElement('div');
+  host.style.cssText=`position:fixed;left:-20000px;top:0;width:${W}px;background:#fff;color:#111827;font:${fuente}`;
+  host.innerHTML=html;host.firstElementChild.style.cssText='padding:34px 38px;box-shadow:none;border-radius:0;background:#fff';
+  document.body.appendChild(host);
+  try{
+    for(const im of host.querySelectorAll('img')){
+      try{im.src=await aDataUrl(im.src,im.classList.contains('plano')?1700:900);await im.decode()}catch(e){im.removeAttribute('src')}}
+    await new Promise(r=>requestAnimationFrame(()=>r()));
+    const top0=host.getBoundingClientRect().top,alto=Math.ceil(host.scrollHeight);
+    const at=[...host.querySelectorAll('.doc > *, .grid > *, .doc tr')].map(e=>({t:Math.round(e.getBoundingClientRect().top-top0),h:/^H[23]$/.test(e.tagName)||(e.tagName==='TR'&&!!e.querySelector('th'))})).sort((a,b)=>a.t-b.t);
+    const cortes=[0];let ini=0;
+    while(alto-ini>CH){
+      let fin=ini+CH;const c=at.filter(a=>a.t>ini+120&&a.t<=fin);
+      if(c.length){fin=c[c.length-1].t;
+        for(;;){const prev=at.filter(a=>a.t<fin).pop();if(prev&&prev.h&&prev.t>ini+120)fin=prev.t;else break}}
+      if(fin<=ini)fin=ini+CH;cortes.push(fin);ini=fin}
+    cortes.push(alto);
+    const css=[...document.querySelectorAll('style')].map(s=>s.textContent).join('\n');
+    const vars=(css.match(/:root\{([^}]*)\}/)||[0,''])[1];
+    const inner=new XMLSerializer().serializeToString(host.firstElementChild);
+    const wrap=`<div xmlns="http://www.w3.org/1999/xhtml" style="${vars};width:${W}px;background:#fff;color:#111827;font:${fuente.replace(/"/g,"'")}"><style><![CDATA[${css}]]></style>${inner}</div>`;
+    const N=cortes.length-1,out=[];
+    for(let i=0;i<N;i++){
+      const a=cortes[i],b=cortes[i+1];
+      const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${CH}" viewBox="0 ${a} ${W} ${CH}"><foreignObject x="0" y="0" width="${W}" height="${alto}">${wrap}</foreignObject></svg>`;
+      const url='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
+      const im=await new Promise((res,rej)=>{const q=new Image();q.onload=()=>res(q);q.onerror=()=>rej(new Error('svg'));q.src=url});
+      const c=document.createElement('canvas');c.width=W*E;c.height=H*E;const x=c.getContext('2d');
+      x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);
+      x.drawImage(im,0,0,W,b-a,0,MY*E,W*E,(b-a)*E);
+      x.fillStyle='#6b7280';x.font=`${11*E}px system-ui,sans-serif`;x.textBaseline='alphabetic';
+      x.textAlign='left';x.fillText(titulo.slice(0,90),38*E,(H-14)*E);x.textAlign='right';x.fillText(`${i+1} / ${N}`,(W-38)*E,(H-14)*E);
+      const bl=await new Promise(r=>c.toBlob(r,'image/jpeg',.88));
+      out.push({u8:new Uint8Array(await bl.arrayBuffer()),w:c.width,h:c.height})}
+    return out
+  }finally{host.remove()}}
+function armarPDF(pags,titulo){
+  const enc=new TextEncoder(),partes=[],offs=[];let pos=0;
+  const add=x=>{const u=typeof x==='string'?enc.encode(x):x;partes.push(u);pos+=u.length};
+  const obj=(n,f)=>{offs[n]=pos;add(n+' 0 obj\n');f();add('\nendobj\n')};
+  const hex=t=>{let h='FEFF';for(let i=0;i<t.length;i++)h+=t.charCodeAt(i).toString(16).padStart(4,'0');return '<'+h.toUpperCase()+'>'};
+  const d=new Date(),f=d.getFullYear()+pad2(d.getMonth()+1)+pad2(d.getDate())+pad2(d.getHours())+pad2(d.getMinutes())+pad2(d.getSeconds());
+  const N=pags.length;
+  add('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+  obj(1,()=>add('<</Type/Catalog/Pages 2 0 R>>'));
+  obj(2,()=>add(`<</Type/Pages/Count ${N}/Kids[${pags.map((_,i)=>(4+3*i)+' 0 R').join(' ')}]>>`));
+  obj(3,()=>add(`<</Title ${hex(titulo)}/Producer(Terreno)/CreationDate(D:${f})>>`));
+  pags.forEach((p,i)=>{const a=4+3*i,cs='q 595.28 0 0 841.89 0 0 cm /Im0 Do Q';
+    obj(a,()=>add(`<</Type/Page/Parent 2 0 R/MediaBox[0 0 595.28 841.89]/Resources<</XObject<</Im0 ${a+2} 0 R>>>>/Contents ${a+1} 0 R>>`));
+    obj(a+1,()=>add(`<</Length ${cs.length}>>\nstream\n${cs}\nendstream`));
+    obj(a+2,()=>{add(`<</Type/XObject/Subtype/Image/Width ${p.w}/Height ${p.h}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${p.u8.length}>>\nstream\n`);add(p.u8);add('\nendstream')})});
+  const xr=pos,tot=4+3*N;
+  add(`xref\n0 ${tot}\n0000000000 65535 f \n`);
+  for(let n=1;n<tot;n++)add(String(offs[n]).padStart(10,'0')+' 00000 n \n');
+  add(`trailer\n<</Size ${tot}/Root 1 0 R/Info 3 0 R>>\nstartxref\n${xr}\n%%EOF\n`);
+  return new Blob(partes,{type:'application/pdf'})}
+async function generarPDF(v){
+  const n0=S.urls.length;
+  try{
+    const rs=(await regsDe(v.id)).sort((x,y)=>x.ts-y.ts);
+    const pl=(v.pines||[]).length?await bloquePlanos(v).catch(()=>''):'';
+    const html=cuerpoInforme(v,rs).replace('<div id="plinf"></div>',pl);
+    const nombre=nombrePDF(v,rs);
+    return {nombre:nombre+'.pdf',blob:armarPDF(await paginasPDF(html,nombre),nombre)}
+  }finally{S.urls.splice(n0).forEach(u=>URL.revokeObjectURL(u))}}
+async function procesarPDFs(vs){
+  const pm=modal(`<div style="padding:8px 4px"><b>Generando PDF…</b><div class="mut" id="pgt" style="margin-top:6px"></div><div class="mut" style="margin-top:6px">No cierres la app mientras termina.</div></div>`);
+  const out=[],usados=new Set();
+  try{
+    for(let i=0;i<vs.length;i++){
+      if(!pm.isConnected)return;
+      pm.$('#pgt').textContent=`${i+1} de ${vs.length}: ${tituloVis(vs[i])}`;
+      await new Promise(r=>setTimeout(r,40));
+      const a=await generarPDF(vs[i]);let n=a.nombre,k=2;
+      while(usados.has(n))n=a.nombre.replace(/\.pdf$/,` (${k++}).pdf`);
+      usados.add(n);a.nombre=n;out.push(a)}
+    if(!pm.isConnected)return;
+    pm.cerrar();entregarPDFs(out)
+  }catch(e){console.error(e);if(pm.isConnected)pm.cerrar();toast('No se pudo generar el PDF')}}
+function entregarPDFs(archs){
+  const files=archs.map(a=>new File([a.blob],a.nombre,{type:'application/pdf'}));
+  const m=modal(`<h3 style="margin:0 0 4px">${files.length===1?'PDF listo':files.length+' PDF listos'}</h3>
+    <div class="mut" style="margin-bottom:8px;overflow-wrap:anywhere">${files.map(f=>esc(f.name)+' · '+fmtN(f.size/1048576,1)+' MB').join('<br>')}</div>
+    <div class="menu"><button data-m="sh">📤 Compartir / guardar en…</button><button data-m="dl">⬇️ Descargar al teléfono</button><button data-m="x">Cerrar</button></div>`);
+  window._pdfs=files;
+  const bajar=async()=>{for(const f of files){const u=URL.createObjectURL(f),a=document.createElement('a');a.href=u;a.download=f.name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);await new Promise(r=>setTimeout(r,600))}toast('Descargado: revisa la carpeta Descargas')};
+  m.addEventListener('click',async e=>{const k=e.target.dataset?.m;if(!k)return;
+    if(k==='x'){m.cerrar();window._pdfs=null;return}
+    if(k==='dl')bajar();
+    if(k==='sh'){
+      if(navigator.canShare&&navigator.canShare({files})){try{await navigator.share({files,title:files[0].name})}catch(er){if(er&&er.name!=='AbortError')toast('No se pudo compartir; usa Descargar')}}
+      else{toast('Este navegador no permite compartir; descargando…');bajar()}}})}
 
 /* ============ eventos ============ */
 const ACC={
@@ -1284,7 +1418,12 @@ const ACC={
   filtro:t=>{S.filtro=t.dataset.f;renderVisita()},
   reg:t=>abrirReg(t.dataset.id),menuVisita,
   plano:()=>planoVisita(),
-  imprimir:()=>{try{window.print()}catch(e){toast('Usa el menú del navegador → Imprimir')}}};
+  pdfDirecto:()=>procesarPDFs([S.visita]),
+  selSalir:()=>hback(false),
+  selTog:t=>{const id=t.dataset.id;S.sel.has(id)?S.sel.delete(id):S.sel.add(id);renderHome()},
+  selTodas:async()=>{const vs=await getAll('visitas');S.sel=S.sel.size===vs.length?new Set():new Set(vs.map(v=>v.id));renderHome()},
+  selPDF:async()=>{const vs=(await getAll('visitas')).filter(v=>S.sel&&S.sel.has(v.id)).sort((a,b)=>a.fecha-b.fecha);if(vs.length)procesarPDFs(vs)},
+  imprimir:()=>{const n=nombrePDF(S.visita,S.regs);document.title=n;try{navigator.clipboard.writeText(n).catch(()=>{})}catch(e){}toast('Nombre sugerido (copiado): '+n);setTimeout(()=>{try{window.print()}catch(e){toast('Usa el menú del navegador → Imprimir')}},700)}};
 document.addEventListener('click',e=>{const t=e.target.closest('[data-a]');if(t&&ACC[t.dataset.a])ACC[t.dataset.a](t,e)});
 
 const msgError=er=>/quota/i.test((er&&er.name)+' '+(er&&er.message))?'Almacenamiento lleno: libera espacio o haz un respaldo':'No se pudo completar la acción. Intenta de nuevo';
